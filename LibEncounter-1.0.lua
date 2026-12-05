@@ -1,11 +1,11 @@
 -- LibEncounter-1.0: ENCOUNTER_START / ENCOUNTER_END for 3.3.5a without a boss mod.
 -- Detection mirrors DBM-Core; data in Encounters.lua is generated from DBM modules.
 
-local MAJOR, MINOR = "LibEncounter-1.0", 1
+local MAJOR, MINOR = "LibEncounter-1.0", 2
 local lib = LibStub:NewLibrary(MAJOR, MINOR)
 if not lib then return end
 
-lib.DATA_VERSION = 1
+lib.DATA_VERSION = 2
 lib.callbacks = lib.callbacks or LibStub("CallbackHandler-1.0"):New(lib)
 lib.frame = lib.frame or CreateFrame("Frame")
 
@@ -90,7 +90,6 @@ local function prepare()
 				combatPull = enc.pull:find("combat") ~= nil,
 				mobList = mobs,
 				mobs = toSet(mobs),
-				killMobs = toSet(enc.killMobs) or (#mobs > 1 and toSet(mobs)) or nil,
 				pullMsgs = msgSet(enc.pullMsgs),
 				killType = enc.killType,
 				killMsgs = msgSet(enc.killMsgs),
@@ -104,8 +103,13 @@ local function prepare()
 				noBossDeathKill = enc.noBossDeathKill,
 				noCombatInVehicle = enc.noCombatInVehicle,
 			}
+			-- the fight is won once every mob of any one kill set is dead
+			rec.killSets = {}
+			for i, list in ipairs(enc.killSets or { enc.killMobs or mobs }) do
+				rec.killSets[i] = toSet(list)
+				for _, cid in ipairs(list) do bossIds[cid] = true end
+			end
 			for _, cid in ipairs(mobs) do bossIds[cid] = true end
-			for cid in pairs(rec.killMobs or {}) do bossIds[cid] = true end
 			for _, zone in ipairs(enc.zones or {}) do
 				byZone[zone] = byZone[zone] or {}
 				local list = byZone[zone]
@@ -178,10 +182,10 @@ local function startEncounter(rec, event)
 	if rec.lastKill and GetTime() - rec.lastKill < max(rec.reCombatTime or 0, 10) then return end
 	if rec.noCombatInVehicle and UnitInVehicle("player") then return end
 	local difficulty, size = getDifficulty()
-	local killLeft
-	if rec.killMobs then
-		killLeft = {}
-		for cid in pairs(rec.killMobs) do killLeft[cid] = true end
+	local killLeft = {}
+	for i, set in ipairs(rec.killSets) do
+		killLeft[i] = {}
+		for cid in pairs(set) do killLeft[i][cid] = true end
 	end
 	inCombat[rec] = { start = GetTime(), difficulty = difficulty, size = size, killLeft = killLeft }
 	unschedule(checkWipe)
@@ -248,13 +252,14 @@ local function onMobKill(cid)
 	end
 	for rec, st in pairs(inCombat) do
 		if not rec.noBossDeathKill then
-			if st.killLeft then
-				if st.killLeft[cid] then
-					st.killLeft[cid] = nil
-					if not next(st.killLeft) then endEncounter(rec, true, "all mobs down") end
+			for _, left in ipairs(st.killLeft) do
+				if left[cid] then
+					left[cid] = nil
+					if not next(left) then
+						endEncounter(rec, true, "mobs down")
+						break
+					end
 				end
-			elseif cid == rec.mobList[1] then
-				endEncounter(rec, true, "boss down")
 			end
 		end
 	end
