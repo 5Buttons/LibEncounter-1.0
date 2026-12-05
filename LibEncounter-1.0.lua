@@ -1,5 +1,4 @@
--- LibEncounter-1.0: ENCOUNTER_START / ENCOUNTER_END for 3.3.5a without a boss mod.
--- Detection mirrors DBM-Core; data in Encounters.lua is generated from DBM modules.
+-- LibEncounter-1.0: ENCOUNTER_START / ENCOUNTER_END for 3.3.5a
 
 local MAJOR, MINOR = "LibEncounter-1.0", 1
 local lib = LibStub:NewLibrary(MAJOR, MINOR)
