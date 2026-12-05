@@ -1,0 +1,8 @@
+## Interface: 30300
+## Title: LibEncounter-1.0
+## Notes: ENCOUNTER_START / ENCOUNTER_END for 3.3.5a without a boss mod
+## X-Category: Library
+
+Libs\LibStub\LibStub.lua
+Libs\CallbackHandler-1.0\CallbackHandler-1.0.xml
+lib.xml
