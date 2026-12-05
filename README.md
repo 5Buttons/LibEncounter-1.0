@@ -32,5 +32,19 @@ Testing in game: `/run LibStub("LibEncounter-1.0").debug = true`,
 
 ## Data
 
-`Encounters.lua` is generated from DBM-Chromiecraft modules, do not edit it.
-The generator and tests live on the `dev` branch.
+`Encounters.lua` is generated from DBM-Chromiecraft modules, do not edit it:
+
+```
+python tools/extract_dbm.py <path to DBM-Chromiecraft>
+```
+
+`tools/report.txt` lists encounters that need a look (yell pulls, kill yells, missing
+translations, missing encounter IDs). Missing `SetEncounterID`s can be patched via
+`EID_OVERRIDES` in the script, better fix them in DBM.
+
+## Tests
+
+```
+pip install lupa
+python tests/run_tests.py
+```
