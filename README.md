@@ -1,8 +1,7 @@
 # LibEncounter-1.0
 
 Boss encounter detection for WoW 3.3.5a without a boss mod. Fires the retail-style
-`ENCOUNTER_START` / `ENCOUNTER_END` callbacks, so addons like WeakAuras do not need DBM
-to know when a boss fight starts and ends.
+`ENCOUNTER_START` / `ENCOUNTER_END` callbacks.
 
 Detection mirrors DBM-Core: pull by combat (raid targets, `boss1-4`, focus,
 `INSTANCE_ENCOUNTER_ENGAGE_UNIT`), by yell/emote, kill by boss death or kill yell, and
