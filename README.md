@@ -1,6 +1,6 @@
 # LibEncounter-1.0
 
-Boss encounter detection for WoW 3.3.5a without a boss mod. Fires the retail-style
+Boss encounter detection for WoW 3.3.5a (AzerothCore/ChromieCraft and Warmane) without a boss mod. Fires the retail-style
 `ENCOUNTER_START` / `ENCOUNTER_END` callbacks, so addons like WeakAuras do not need DBM
 to know when a boss fight starts and ends.
 
@@ -32,5 +32,5 @@ Testing in game: `/run LibStub("LibEncounter-1.0").debug = true`,
 
 ## Data
 
-`Encounters.lua` is generated from DBM-Chromiecraft modules, do not edit it.
+`Encounters.lua` is generated from DBM-Chromiecraft and DBM-Warmane modules, do not edit it.
 The generator and tests live on the `dev` branch.
