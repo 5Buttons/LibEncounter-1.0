@@ -2,13 +2,20 @@ import os, re, sys, json
 from collections import defaultdict
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = sys.argv[1]
+ROOTS = sys.argv[1:]  # first one is the base, others are merged in
 OUT_LUA = os.path.join(HERE, "..", "Encounters.lua")
 OUT_REPORT = os.path.join(HERE, "report.txt")
 CORE = os.path.join(HERE, "..", "LibEncounter-1.0.lua")
 
 # DBM mods lacking SetEncounterID that WA lists (DungeonEncounter ids)
 EID_OVERRIDES = {}
+
+# duplicates of other addons or custom events the lib cannot detect
+SKIP_ADDONS = {"DBM-VanillaNaxx"}
+SKIP_MODS = {"WarmaneTowerDefense"}
+
+# flags LibEncounter-1.0.lua reads, the rest only go to the report
+LIB_FLAGS = {"noFriendlyEngagement", "noMultiBoss", "noRegenDetection", "noIEEUDetection", "noBossDeathKill", "noCombatInVehicle"}
 
 LOCALES = {"en": "enUS", "de": "deDE", "fr": "frFR", "es": "esES", "mx": "esMX",
            "ru": "ruRU", "kr": "koKR", "cn": "zhCN", "tw": "zhTW"}
@@ -119,12 +126,12 @@ def resolve(tok, locs):
     return ("raw", tok)
 
 
-def main():
-    mods, problems = [], []
-    for addon in sorted(os.listdir(ROOT)):
-        adir = os.path.join(ROOT, addon)
+def collect(root):
+    mods = []
+    for addon in sorted(os.listdir(root)):
+        adir = os.path.join(root, addon)
         toc = os.path.join(adir, addon + ".toc")
-        if not addon.startswith("DBM-") or not os.path.isfile(toc) or addon in ("DBM-Core", "DBM-GUI"):
+        if not addon.startswith("DBM-") or not os.path.isfile(toc) or addon in ("DBM-Core", "DBM-GUI") or addon in SKIP_ADDONS:
             continue
         tocinfo = parse_toc(toc)
         locs = parse_localizations(adir)
@@ -136,7 +143,8 @@ def main():
                 nm = re.search(r'DBM:NewMod\(\s*("[^"]*"|\'[^\']*\'|\d+)', src)
                 if not nm: continue
                 name = nm.group(1).strip("\"'")
-                rel = os.path.relpath(path, ROOT).replace("\\", "/")
+                if name in SKIP_MODS: continue
+                rel = os.path.relpath(path, root).replace("\\", "/")
                 modlocs = locs.get(name, {})
                 d = {"mod": name, "addon": addon, "file": rel, "zones": tocinfo["mapIds"], "flags": [], "unresolved": []}
                 if re.search(r"mod\.isTrashMod\s*=\s*true", src): d["flags"].append("trash")
@@ -146,6 +154,7 @@ def main():
                 for a, ind in calls(src, "SetCreatureID"):
                     ids = [int(x) for x in re.findall(r"\d+", a)]
                     if ind: cond.append(ids)
+                    elif "mobs" in d: d["flags"].append("duplicateCreatureID")  # e.g. SetCreatureID used for SetEncounterID
                     else: d["mobs"] = ids
                 if cond:
                     # DBM pattern: if UnitFactionGroup("player") == "Alliance" then ... else ... end
@@ -206,7 +215,79 @@ def main():
                             else: d["unresolved"].append("kill:" + t)
                 d["flags"] = sorted(set(d["flags"]))
                 mods.append(d)
+    return mods
 
+
+def kill_set(d):
+    return sorted(d.get("killMobs") or d.get("mobs") or [])
+
+
+def union_msgs(a, b):
+    out = list(a or [])
+    seen = {tuple(sorted(m.items())) for m in out}
+    for m in b or []:
+        if tuple(sorted(m.items())) not in seen: out.append(m)
+    return out
+
+
+def merge_pull(ta, tb):
+    if ta == tb: return ta
+    combat = "combat" in ta or "combat" in tb
+    msg = [t.replace("combat_", "").replace("combat", "") for t in (ta, tb)]
+    msg = [m for m in msg if m]
+    if len(set(msg)) > 1: return ta  # yell vs emote: keep base
+    if not msg: return "combat"
+    return ("combat_" + msg[0]) if combat else msg[0]
+
+
+def merge(a, b, src):
+    notes = []
+    if "eid" not in a and "eid" in b:
+        a["eid"] = b["eid"]; notes.append("eid %d" % b["eid"])
+    faction = a.get("mobsAlliance") or b.get("mobsAlliance")
+    sa, sb = kill_set(a), kill_set(b)
+    known = set(a.get("mobs", [])) | set(sa)
+    extra = [m for m in b.get("mobs", []) if m not in a.get("mobs", [])]
+    if extra and not faction:
+        a["mobs"] = a.get("mobs", []) + extra; notes.append("mobs +%s" % extra)
+        if sb and set(sb).isdisjoint(known):
+            # different creature for the same boss on the other server: either set dead = kill
+            a["killSets"] = [sa, sb]; notes.append("killSets %s" % a["killSets"])
+        elif sa:
+            a["killMobs"] = sa  # keep base kill rule although mobs grew
+    pull = merge_pull(a["pull"], b["pull"])
+    if pull != a["pull"]:
+        notes.append("pull %s+%s -> %s" % (a["pull"], b["pull"], pull)); a["pull"] = pull
+    for k in ("pullMsgs", "killMsgs"):
+        u = union_msgs(a.get(k), b.get(k))
+        if len(u) > len(a.get(k, [])):
+            notes.append("%s +%d" % (k, len(u) - len(a.get(k, [])))); a[k] = u
+    if b.get("killType") and a.get("killType") not in (None, b["killType"]):
+        notes.append("CONFLICT killType %s/%s" % (a["killType"], b["killType"]))
+    elif b.get("killType") and not a.get("killType"):
+        a["killType"] = b["killType"]
+    for k in ("wipeTime", "minCombatTime", "reCombatTime"):
+        if b.get(k, 0) > a.get(k, 0):
+            notes.append("%s %g->%g" % (k, a.get(k, 0), b[k])); a[k] = b[k]
+    for z in b.get("zones", []):
+        if z not in a.get("zones", []): a["zones"] = a.get("zones", []) + [z]
+    for loc, n in b.get("names", {}).items(): a["names"].setdefault(loc, n)
+    a["flags"] = sorted(set(a["flags"]) | (set(b["flags"]) - {"multipleRegisterCombat", "conditionalKill", "duplicateCreatureID"}))
+    if notes: a.setdefault("merged", []).append("%s: %s" % (src, "; ".join(notes)))
+
+
+def main():
+    mods = collect(ROOTS[0])
+    byname = {d["mod"]: d for d in mods}
+    for root in ROOTS[1:]:
+        src = os.path.basename(os.path.normpath(root))
+        for d in collect(root):
+            if d["mod"] in byname:
+                merge(byname[d["mod"]], d, src)
+            else:
+                d["merged"] = ["only in " + src]
+                d["file"] = src + ":" + d["file"]
+                mods.append(d); byname[d["mod"]] = d
     write_lua(mods)
     write_report(mods)
 
@@ -215,13 +296,14 @@ def lua_str_list(msgs):
     # msgs: [{loc: literal}] -> { enUS = {lit, lit}, deDE = {...} }
     by = defaultdict(list)
     for m in msgs:
-        for loc, lit in m.items(): by[loc].append(lit)
+        for loc, lit in m.items():
+            if lit not in by[loc]: by[loc].append(lit)
     return "{ " + ", ".join("%s = { %s }" % (loc, ", ".join(v)) for loc, v in sorted(by.items())) + " }"
 
 
 def write_lua(mods):
     ver = re.search(r"DATA_VERSION\s*=\s*(\d+)", open(CORE, encoding="utf-8").read()).group(1)
-    L = ["-- generated from DBM-Chromiecraft by tools/extract_dbm.py, do not edit",
+    L = ["-- generated from %s by tools/extract_dbm.py, do not edit" % ", ".join(os.path.basename(os.path.normpath(r)) for r in ROOTS),
          "local lib = LibStub and LibStub(\"LibEncounter-1.0\", true)",
          "if not lib or lib.DATA_VERSION ~= %s then return end" % ver, "", "lib.encounters = {"]
     for d in mods:
@@ -235,13 +317,15 @@ def write_lua(mods):
         f.append('pull = "%s"' % d["pull"])
         if d.get("pullMobs"): f.append("pullMobs = { %s }" % ", ".join(map(str, d["pullMobs"])))
         if d.get("pullMsgs"): f.append("pullMsgs = " + lua_str_list(d["pullMsgs"]))
-        if d.get("killMobs"): f.append("killMobs = { %s }" % ", ".join(map(str, d["killMobs"])))
+        if d.get("killSets"): f.append("killSets = { %s }" % ", ".join("{ %s }" % ", ".join(map(str, ks)) for ks in d["killSets"]))
+        elif d.get("killMobs"): f.append("killMobs = { %s }" % ", ".join(map(str, d["killMobs"])))
         if d.get("killType"): f.append('killType = "%s"' % d["killType"])
         if d.get("killMsgs"): f.append("killMsgs = " + lua_str_list(d["killMsgs"]))
         if d.get("mainBoss"): f.append("mainBoss = %d" % d["mainBoss"])
         for k in ("wipeTime", "minCombatTime", "reCombatTime"):
             if k in d: f.append("%s = %g" % (k, d[k]))
-        for fl in d["flags"]: f.append("%s = true" % fl)
+        for fl in d["flags"]:
+            if fl in LIB_FLAGS: f.append("%s = true" % fl)
         L.append("  { %s }, -- %s" % (", ".join(f), d["file"]))
     L.append("}")
     open(OUT_LUA, "w", encoding="utf-8", newline="\n").write("\n".join(L) + "\n")
@@ -278,6 +362,10 @@ def write_report(mods):
         if d["unresolved"]: why.append("UNRESOLVED=" + ",".join(d["unresolved"]))
         if not d.get("mobs"): why.append("NO CREATURE ID")
         p("  %-28s eid=%-5s %-55s %s" % (d["mod"], d.get("eid", "-"), d["file"], "; ".join(why)))
+    p("")
+    p("== Merged from other sources ==")
+    for d in bosses:
+        for m in d.get("merged", []): p("  %-28s %s" % (d["mod"], m))
     p("")
     p("== Missing EncounterID ==")
     for d in bosses:

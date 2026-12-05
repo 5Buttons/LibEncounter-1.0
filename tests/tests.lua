@@ -94,6 +94,35 @@ check("Algalon yell pull", last()[1] == "START" and last()[2] == 757 and last()[
 mock.fire("CHAT_MSG_MONSTER_YELL", find(757).killMsgs.enUS[1], "Algalon")
 check("Algalon yell kill", last()[1] == "END" and last()[6] == 1)
 
+-- Warmane: Algalon pulled by combat (merged combat_yell)
+reset()
+mock.advance(11) -- no re-pull within 10s of a kill
+mock.units.raid1.combat = true
+mock.units.raid1target = { guid = mock.guid(32871), combat = true }
+mock.fire("PLAYER_REGEN_DISABLED")
+check("Algalon combat pull", last()[1] == "START" and last()[2] == 757)
+lib:Simulate(757)
+
+-- kill sets: Halazzi has a different creature id on AC and Warmane
+for _, cid in ipairs({ 24144, 23577 }) do
+	reset()
+	mock.zone = 782
+	mock.instance = { "Zul'Aman", "raid", 1, "", 10, 0, false }
+	mock.fire("ZONE_CHANGED_NEW_AREA")
+	mock.advance(1.5)
+	mock.units.raid1.combat = true
+	mock.units.raid1target = { guid = mock.guid(cid), combat = true }
+	mock.fire("PLAYER_REGEN_DISABLED")
+	check("Halazzi " .. cid .. " start", last()[1] == "START" and last()[2] == 1192)
+	mock.died(cid)
+	check("Halazzi " .. cid .. " kill", last()[1] == "END" and last()[6] == 1)
+	mock.advance(11)
+end
+mock.zone = 530
+mock.instance = { "Ulduar", "raid", 1, "", 10, 0, false }
+mock.fire("ZONE_CHANGED_NEW_AREA")
+mock.advance(1.5)
+
 -- ICC boss ignored outside ICC
 reset()
 mock.units.raid1.combat = true
